@@ -28,6 +28,7 @@ if gh release view "$TAG" -R "$REPO" >/dev/null 2>&1; then
 fi
 
 make check
+scripts/check-adapter.sh
 rm -rf build/installer "$DMG"
 make sign
 codesign --verify --deep --strict "$APP"

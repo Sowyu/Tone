@@ -6,6 +6,7 @@
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <os/lock.h>
 
 #import <ImageIO/ImageIO.h>
 #if __has_include(<UniformTypeIdentifiers/UniformTypeIdentifiers.h>)
@@ -26,6 +27,57 @@ void printOutUnique(NSString *message) {
     if (![previous isEqualToString:message]) {
         printOut(message);
         previous = [message copy];
+    }
+}
+
+// Tone patch: stdout gets its own writer thread so a slow or stalled reader
+// never blocks the MediaRemote dispatch queue. While that queue was blocked in
+// fflush, MediaRemote kept queueing decoded notifications onto it with no limit
+// (1.1 GB after 26 hours). Only the newest line waits here, so callers must
+// print full state, never diffs.
+static os_unfair_lock g_pendingLock = OS_UNFAIR_LOCK_INIT;
+static NSString *g_pendingLine = nil;
+static bool g_writerScheduled = false;
+
+static void drainPendingLines(void) {
+    for (;;) {
+        @autoreleasepool {
+            os_unfair_lock_lock(&g_pendingLock);
+            NSString *line = g_pendingLine;
+            g_pendingLine = nil;
+            if (line == nil) {
+                g_writerScheduled = false;
+            }
+            os_unfair_lock_unlock(&g_pendingLock);
+            if (line == nil) {
+                return;
+            }
+            printOut(line);
+        }
+    }
+}
+
+void printOutLatest(NSString *message) {
+    static NSString *previous = nil;
+    if ([previous isEqualToString:message]) {
+        return;
+    }
+    previous = [message copy];
+    static dispatch_queue_t writer;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+      writer = dispatch_queue_create("mediaremote-adapter.stdout",
+                                     DISPATCH_QUEUE_SERIAL);
+    });
+    os_unfair_lock_lock(&g_pendingLock);
+    g_pendingLine = previous;
+    bool schedule = !g_writerScheduled;
+    g_writerScheduled = true;
+    os_unfair_lock_unlock(&g_pendingLock);
+    if (schedule) {
+        dispatch_async(writer, ^{
+          drainPendingLines();
+        });
     }
 }
 

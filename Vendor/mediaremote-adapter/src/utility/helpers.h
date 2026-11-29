@@ -11,6 +11,7 @@
 
 void printOut(NSString *message);
 void printOutUnique(NSString *message);
+void printOutLatest(NSString *message);
 void printErr(NSString *message);
 void printErrf(NSString *format, ...);
 
